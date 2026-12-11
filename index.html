@@ -454,7 +454,7 @@
                         <span class="text-2xl">👑</span>
                     </div>
                     <p class="text-xs sm:text-sm text-pink-200/80 font-medium">
-                        متصل لحظياً — أي نشاط أو رسالة من كنزي هتظهر هنا فوراً
+                        متصل لحظياً عبر Realtime Database — أي نشاط أو رسالة من كنزي هتظهر هنا فوراً
                     </p>
                 </div>
 
@@ -668,7 +668,7 @@
                         <input
                             id="admin-reply-input"
                             type="text"
-                            placeholder="اكتب ردك لـ كنزي هنا هيظهر عند..."
+                            placeholder="اكتب ردك لـ كنزي هنا هيظهر عندها..."
                             class="flex-1 px-4 py-3 rounded-2xl bg-[#1d0719]/90 border border-pink-300/25 text-white placeholder-pink-200/45 text-xs sm:text-sm focus:outline-none focus:border-pink-400 text-right"
                         />
                     </form>
@@ -1800,14 +1800,16 @@
     </div>
 
     <!-- ===================================================================== -->
-    <!-- البرمجة والتفاعلات والمزامنة السحابية المحمية بـ try/catch -->
+    <!-- البرمجة والتفاعلات والمزامنة السحابية عبر Firebase Realtime Database -->
     <!-- ===================================================================== -->
     <script type="module">
         import { initializeApp } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
-        import { getAuth, signInAnonymously, onAuthStateChanged } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
-        import { getFirestore, doc, setDoc, getDoc, onSnapshot } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
+        import { getDatabase, ref, set, get, onValue } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js';
 
-        const CUSTOM_FIREBASE_CONFIG = null;
+        const CUSTOM_FIREBASE_CONFIG = {
+            projectId: 'onlykenzy-38501',
+            databaseURL: 'https://onlykenzy-38501-default-rtdb.firebaseio.com/'
+        };
 
         const FIXED_HEART_RATE_BPM = 80;
         const firstTalkDate = new Date(2025, 8, 10, 0, 0, 0);      // 10/9/2025 أول بداية كلام في الشات
@@ -1830,9 +1832,8 @@
 
         let cloudReady = false;
         let cloudDb = null;
-        let cloudUser = null;
         let cloudDocRef = null;
-        let cloudUnsubscribe = null;
+        let cloudSubscribed = false;
         let cloudInitPromise = null;
 
         const TRACKED_SECTIONS_MAP = [
@@ -1850,78 +1851,20 @@
             { id: 'love-surprise-box', label: 'مفاجأة صغيرة تفرح قلب كنزي' }
         ];
 
-        function resolveFirebaseConfig() {
-            try {
-                if (CUSTOM_FIREBASE_CONFIG && CUSTOM_FIREBASE_CONFIG.apiKey && CUSTOM_FIREBASE_CONFIG.projectId) {
-                    return CUSTOM_FIREBASE_CONFIG;
-                }
-                if (typeof window !== 'undefined') {
-                    if (window.__firebase_config) {
-                        return typeof window.__firebase_config === 'string'
-                            ? JSON.parse(window.__firebase_config)
-                            : window.__firebase_config;
-                    }
-                    if (typeof __firebase_config !== 'undefined') {
-                        return typeof __firebase_config === 'string'
-                            ? JSON.parse(__firebase_config)
-                            : __firebase_config;
-                    }
-                }
-            } catch (e) {}
-            return null;
-        }
-
-        function resolveAppCollectionId() {
-            try {
-                if (typeof window !== 'undefined' && window.__app_id) {
-                    return String(window.__app_id).replace(/[^a-zA-Z0-9_-]/g, '_');
-                }
-                if (typeof __app_id !== 'undefined') {
-                    return String(__app_id).replace(/[^a-zA-Z0-9_-]/g, '_');
-                }
-            } catch (e) {}
-            return 'kenzy_tribute_default';
-        }
-
         function initCloudTracking() {
             if (cloudReady) return Promise.resolve(true);
             if (cloudInitPromise) return cloudInitPromise;
 
             cloudInitPromise = (async () => {
                 try {
-                    const cfg = resolveFirebaseConfig();
-                    if (!cfg || !cfg.apiKey || !cfg.projectId) {
-                        return false;
-                    }
-                    const app = initializeApp(cfg, 'kenzyCloudTrackerApp');
-                    const auth = getAuth(app);
-                    cloudDb = getFirestore(app);
-                    const appId = resolveAppCollectionId();
-                    cloudDocRef = doc(cloudDb, 'artifacts', appId, 'public', 'data', 'kenzy_analytics', 'main_log');
+                    const app = initializeApp(CUSTOM_FIREBASE_CONFIG, 'kenzyRealtimeTrackerApp');
+                    cloudDb = getDatabase(app, 'https://onlykenzy-38501-default-rtdb.firebaseio.com/');
+                    cloudDocRef = ref(cloudDb, 'only_kenzy_sync/main_log');
+                    cloudReady = true;
 
-                    await signInAnonymously(auth);
-                    await new Promise((resolve) => {
-                        if (auth.currentUser) {
-                            cloudUser = auth.currentUser;
-                            resolve();
-                            return;
-                        }
-                        const unsub = onAuthStateChanged(auth, (user) => {
-                            if (user) {
-                                cloudUser = user;
-                                unsub();
-                                resolve();
-                            }
-                        });
-                        setTimeout(resolve, 2500);
-                    });
-
-                    cloudReady = Boolean(cloudUser && cloudDocRef);
-                    if (cloudReady) {
-                        await pullInitialCloudSessions();
-                        startRealtimeCloudListener();
-                    }
-                    return cloudReady;
+                    await pullInitialCloudSessions();
+                    startRealtimeCloudListener();
+                    return true;
                 } catch (err) {
                     cloudReady = false;
                     return false;
@@ -2049,9 +1992,9 @@
         async function pullInitialCloudSessions() {
             try {
                 if (!cloudReady || !cloudDocRef) return;
-                const snap = await getDoc(cloudDocRef);
+                const snap = await get(cloudDocRef);
                 if (snap.exists()) {
-                    applyCloudPayload(snap.data() || {});
+                    applyCloudPayload(snap.val() || {});
                     renderKenzyChatThread();
                     const adminDash = document.getElementById('secret-admin-dashboard');
                     if (adminDash && !adminDash.classList.contains('hidden')) {
@@ -2063,10 +2006,11 @@
 
         function startRealtimeCloudListener() {
             try {
-                if (!cloudReady || !cloudDocRef || cloudUnsubscribe) return;
-                cloudUnsubscribe = onSnapshot(cloudDocRef, (snap) => {
+                if (!cloudReady || !cloudDocRef || cloudSubscribed) return;
+                cloudSubscribed = true;
+                onValue(cloudDocRef, (snap) => {
                     if (!snap.exists()) return;
-                    applyCloudPayload(snap.data() || {});
+                    applyCloudPayload(snap.val() || {});
                     renderKenzyChatThread();
                     const adminDash = document.getElementById('secret-admin-dashboard');
                     if (adminDash && !adminDash.classList.contains('hidden')) {
@@ -2079,21 +2023,20 @@
         async function syncAllToCloud(overrideSessions = null, overrideMessages = null) {
             try {
                 const ready = await initCloudTracking();
-                if (!ready || !cloudUser || !cloudDocRef) return;
+                if (!ready || !cloudDocRef) return;
                 const cleanSessions = (Array.isArray(overrideSessions) ? overrideSessions : getAllSessions()).slice(0, 30);
                 const cleanAttempts = getLoginAttempts().slice(0, 25);
                 const cleanMessages = (Array.isArray(overrideMessages) ? overrideMessages : getChatMessages()).slice(-120);
 
-                await setDoc(cloudDocRef, {
+                await set(cloudDocRef, {
                     updatedAt: Date.now(),
-                    updatedByUid: cloudUser.uid,
                     sessions: cleanSessions,
                     loginAttempts: cleanAttempts,
                     chatMessages: cleanMessages,
                     deletedMessagesAt: deletedFlagMessagesAt,
                     deletedAnswersAt: deletedFlagAnswersAt,
                     deletedVisitsAt: deletedFlagVisitsAt
-                }, { merge: false });
+                });
             } catch (e) {}
         }
 
